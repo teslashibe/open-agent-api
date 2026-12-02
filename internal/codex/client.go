@@ -348,15 +348,23 @@ func (c *Client) readLoop(ctx context.Context, cancel context.CancelFunc, conn w
 	defer close(events)
 	defer closeConn(conn)
 
+	// The watcher closes conn when ctx ends so a blocked ReadMessage returns.
+	// readLoop waits for it to exit before its own deferred cleanup, so no
+	// goroutine touches conn after readLoop has closed it and closed events.
 	done := make(chan struct{})
+	watcherExited := make(chan struct{})
 	go func() {
+		defer close(watcherExited)
 		select {
 		case <-ctx.Done():
 			_ = conn.Close()
 		case <-done:
 		}
 	}()
-	defer close(done)
+	defer func() {
+		close(done)
+		<-watcherExited
+	}()
 
 	var firstEventAt, firstTokenAt time.Time
 	for {

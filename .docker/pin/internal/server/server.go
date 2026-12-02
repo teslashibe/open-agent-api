@@ -10,6 +10,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -30,6 +31,7 @@ type options struct {
 	now                func() time.Time
 	newID              func() string
 	logOutput          io.Writer
+	logMu              *sync.Mutex
 	logBodyShape       bool
 	logRequestIdentity bool
 	agentQueueKeyMode  string
@@ -60,6 +62,7 @@ func New(cfg config.Config, setters ...Option) *fiber.App {
 			return "chatcmpl-" + uuid.NewString()
 		},
 		logOutput:          os.Stdout,
+		logMu:              &sync.Mutex{},
 		logBodyShape:       cfg.LogBodyShape,
 		logRequestIdentity: cfg.LogRequestIdentity,
 		agentQueueKeyMode:  cfg.AgentQueueKeyMode,
@@ -402,9 +405,18 @@ func requestLogger(opts options) fiber.Handler {
 	}
 }
 
+// logLine writes one log line to opts.logOutput under opts.logMu. Handlers for
+// concurrent requests, the request logger (which runs after the handler
+// returns) and SSE body-stream writer goroutines all log at the same time, and
+// an io.Writer is not required to be safe for concurrent use (bytes.Buffer and
+// strings.Builder are not), so every write to the shared writer is serialized.
 func logLine(opts options, format string, args ...any) {
 	if opts.logOutput == nil {
 		return
+	}
+	if opts.logMu != nil {
+		opts.logMu.Lock()
+		defer opts.logMu.Unlock()
 	}
 	_, _ = fmt.Fprintf(opts.logOutput, format, args...)
 }

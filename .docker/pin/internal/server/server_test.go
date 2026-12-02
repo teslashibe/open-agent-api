@@ -19,6 +19,26 @@ import (
 	"github.com/teslashibe/codex-chat-api/internal/openai"
 )
 
+// synchronizedBuffer is a log sink that tests can read while server goroutines
+// (request handlers, SSE body-stream writers) are still writing to it. Write
+// and String share one mutex, so every read is ordered against every write.
+type synchronizedBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *synchronizedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(p)
+}
+
+func (b *synchronizedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.String()
+}
+
 func agentQueueTestConfig() config.Config {
 	cfg := config.Defaults()
 	cfg.DegenerateTurnRetryEnabled = false
@@ -1156,7 +1176,7 @@ func TestAgentQueueSerializesToolStreams(t *testing.T) {
 			return secondEvents, nil
 		},
 	}
-	var logs bytes.Buffer
+	var logs synchronizedBuffer
 	app := New(agentQueueTestConfig(), WithCodexService(service), WithLogOutput(&logs))
 
 	firstDone := postJSONAsync(t, app, `{"model":"gpt-test","stream":true,"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function"}]}`)
@@ -1292,7 +1312,7 @@ func TestAgentQueueSerializesSameKey(t *testing.T) {
 			return codex.Completion{Text: "ok", Model: req.Model}, nil
 		},
 	}
-	var logs bytes.Buffer
+	var logs synchronizedBuffer
 	app := New(cfg, WithCodexService(service), WithLogOutput(&logs))
 
 	firstDone := postJSONAsync(t, app, `{"session_id":"same-session","messages":[{"role":"user","content":"one"}],"tools":[{"type":"function"}]}`)
@@ -1533,7 +1553,7 @@ func TestAgentQueuePriorityOrdersDifferentKeysViaHandler(t *testing.T) {
 			return codex.Completion{Text: "ok", Model: req.Model}, nil
 		},
 	}
-	var logs bytes.Buffer
+	var logs synchronizedBuffer
 	app := New(cfg, WithCodexService(service), WithLogOutput(&logs))
 
 	firstDone := postJSONAsync(t, app, `{"messages":[{"role":"user","content":"first"}],"tools":[{"type":"function"}]}`, map[string]string{"X-Cursor-Session-Id": "session-a"})
@@ -1599,7 +1619,7 @@ func TestAgentQueueFullReturns429(t *testing.T) {
 			return events, nil
 		},
 	}
-	var logs bytes.Buffer
+	var logs synchronizedBuffer
 	app := New(cfg, WithCodexService(service), WithLogOutput(&logs))
 
 	firstDone := postJSONAsync(t, app, `{"stream":true,"messages":[{"role":"user","content":"shared prompt"}],"tools":[{"type":"function"}]}`)
@@ -1640,7 +1660,7 @@ func TestAgentQueueTimeoutReturns429(t *testing.T) {
 			return events, nil
 		},
 	}
-	var logs bytes.Buffer
+	var logs synchronizedBuffer
 	app := New(cfg, WithCodexService(service), WithLogOutput(&logs))
 
 	firstDone := postJSONAsync(t, app, `{"stream":true,"messages":[{"role":"user","content":"shared prompt"}],"tools":[{"type":"function"}]}`)

@@ -2,7 +2,6 @@ package server
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"io"
 	"net"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -319,16 +319,24 @@ func TestCodexUpstreamDegenerateUserTurnRetriesToRequiredToolCall(t *testing.T) 
 
 func TestCodexUpstreamSlowStreamForwardsFirstChunkPromptly(t *testing.T) {
 	requireLocalListener(t)
+	// The upstream sends "fast" and then holds the rest of its stream until
+	// the client has received "fast". A proxy that forwards each chunk as it
+	// arrives delivers it; one that buffers until the upstream finishes never
+	// does, and the read below times out. Ordering on the client's receipt,
+	// not on a wall-clock budget, keeps the test exact on a loaded runner.
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseUpstream := func() { releaseOnce.Do(func() { close(release) }) }
 	upstream := codextest.NewUpstream(codextest.Script{
 		codexFrame(t, map[string]any{"type": "response.output_text.delta", "delta": "fast"}),
-		codextest.DelayedFrame(250*time.Millisecond, string(mustFrameJSON(t, map[string]any{"type": "response.output_text.delta", "delta": "slow"}))),
+		codextest.GatedFrame(release, string(mustFrameJSON(t, map[string]any{"type": "response.output_text.delta", "delta": "slow"}))),
 		codexFrame(t, map[string]any{"type": "response.completed", "response": map[string]any{"id": "resp-slow", "model": "gpt-test"}}),
 	})
 	defer upstream.Close()
+	defer releaseUpstream()
 
 	app, _ := newCodexProxyApp(t, upstream.URL())
 	proxyURL := startLiveApp(t, app)
-	start := time.Now()
 	resp := postLiveJSON(t, proxyURL, `{"model":"gpt-test","stream":true,"faithful":false,"prewarm":false,"messages":[{"role":"user","content":"say hi"}]}`, nil)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -336,14 +344,15 @@ func TestCodexUpstreamSlowStreamForwardsFirstChunkPromptly(t *testing.T) {
 	}
 
 	reader := bufio.NewReader(resp.Body)
-	if event := readSSEEvent(t, reader, 150*time.Millisecond); !strings.Contains(event, `"role":"assistant"`) {
+	if event := readSSEEvent(t, reader, 5*time.Second); !strings.Contains(event, `"role":"assistant"`) {
 		t.Fatalf("first event = %q, want assistant role", event)
 	}
-	if event := readSSEEvent(t, reader, 150*time.Millisecond); !strings.Contains(event, `"content":"fast"`) {
-		t.Fatalf("second event = %q, want first upstream content", event)
+	if event := readSSEEvent(t, reader, 5*time.Second); !strings.Contains(event, `"content":"fast"`) {
+		t.Fatalf("second event = %q, want first upstream content before the upstream sends anything else", event)
 	}
-	if elapsed := time.Since(start); elapsed >= 250*time.Millisecond {
-		t.Fatalf("first upstream content arrived after %s, want before delayed final frame", elapsed)
+	releaseUpstream()
+	if event := readSSEEvent(t, reader, 5*time.Second); !strings.Contains(event, `"content":"slow"`) {
+		t.Fatalf("third event = %q, want the held-back upstream content", event)
 	}
 }
 
@@ -450,10 +459,12 @@ func TestCodexUpstreamToolContinuationCancelDuringSlowToolArgs(t *testing.T) {
 	}
 }
 
-func newCodexProxyApp(t *testing.T, upstreamURL string) (*fiber.App, *bytes.Buffer) {
+func newCodexProxyApp(t *testing.T, upstreamURL string) (*fiber.App, *synchronizedBuffer) {
 	t.Helper()
 
-	var logs bytes.Buffer
+	// Tests poll these logs while the live server's connection, handler and
+	// SSE body-stream goroutines are still writing to them.
+	var logs synchronizedBuffer
 	authPath, codexHome, profilePath, scaffoldPath := writeCodexClientFixtures(t)
 	client, err := codex.NewClient(codex.ClientConfig{
 		AuthPath:     authPath,
@@ -745,14 +756,14 @@ func mustFrameJSON(t *testing.T, value map[string]any) []byte {
 
 const toolContinuationBody = `{"model":"gpt-test","stream":true,"messages":[{"role":"user","content":"read file"},{"role":"assistant","content":null,"tool_calls":[{"id":"call_123","type":"function","function":{"name":"lookup","arguments":"{\"q\":\"x\"}"}}]},{"role":"tool","tool_call_id":"call_123","content":"file contents here"}],"tools":[{"type":"function","function":{"name":"lookup"}}]}`
 
-func assertLogContains(t *testing.T, logs *bytes.Buffer, want string) {
+func assertLogContains(t *testing.T, logs *synchronizedBuffer, want string) {
 	t.Helper()
 	if !strings.Contains(logs.String(), want) {
 		t.Fatalf("logs = %q, want substring %q", logs.String(), want)
 	}
 }
 
-func assertLogNotContains(t *testing.T, logs *bytes.Buffer, want string) {
+func assertLogNotContains(t *testing.T, logs *synchronizedBuffer, want string) {
 	t.Helper()
 	if strings.Contains(logs.String(), want) {
 		t.Fatalf("logs = %q, want substring absent: %q", logs.String(), want)

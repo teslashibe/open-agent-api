@@ -16,6 +16,10 @@ type Frame struct {
 	Raw        []byte
 	Delay      time.Duration
 	Disconnect bool
+	// Gate, when set, holds the frame until the channel is closed (or the
+	// peer disconnects), so a test can order upstream frames against what
+	// its client has already received instead of against the wall clock.
+	Gate <-chan struct{}
 }
 
 type Script []Frame
@@ -122,6 +126,11 @@ func DelayedFrame(delay time.Duration, raw string) Frame {
 	return Frame{Delay: delay, Raw: []byte(raw)}
 }
 
+// GatedFrame sends raw once gate is closed.
+func GatedFrame(gate <-chan struct{}, raw string) Frame {
+	return Frame{Gate: gate, Raw: []byte(raw)}
+}
+
 func DisconnectFrame() Frame {
 	return Frame{Disconnect: true}
 }
@@ -165,6 +174,9 @@ func (u *Upstream) serve(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	for _, frame := range script {
+		if !waitFrameGate(frame.Gate, peerClosed) {
+			return
+		}
 		if !waitFrameDelay(frame.Delay, peerClosed) {
 			return
 		}
@@ -208,6 +220,18 @@ func (u *Upstream) removeWaiter(waiter chan struct{}) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	delete(u.waiters, waiter)
+}
+
+func waitFrameGate(gate, closed <-chan struct{}) bool {
+	if gate == nil {
+		return true
+	}
+	select {
+	case <-gate:
+		return true
+	case <-closed:
+		return false
+	}
 }
 
 func waitFrameDelay(delay time.Duration, closed <-chan struct{}) bool {
