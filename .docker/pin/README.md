@@ -178,7 +178,7 @@ Model aliases are resolved server-side before the upstream Codex request:
 
 ```bash
 curl -s http://127.0.0.1:8088/v1/chat/completions \
-  -H 'authorization: Bearer local-codex-chat-api' \
+  -H "authorization: Bearer $GATEWAY_BEARER_SECRET" \
   -H 'content-type: application/json' \
   -d '{
     "model": "gpt-5.5",
@@ -725,7 +725,7 @@ Live checks with `codex login` and the server running on `127.0.0.1:8088`:
 curl -s http://127.0.0.1:8088/health
 curl -s http://127.0.0.1:8088/v1/models | jq .
 curl -s http://127.0.0.1:8088/v1/chat/completions \
-  -H 'authorization: Bearer local-codex-chat-api' \
+  -H "authorization: Bearer $GATEWAY_BEARER_SECRET" \
   -H 'content-type: application/json' \
   -d '{"model":"gpt-5.5-high","messages":[{"role":"user","content":"Say hi in 5 words"}]}' | jq .
 curl -N http://127.0.0.1:8088/v1/chat/completions \

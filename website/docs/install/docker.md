@@ -41,7 +41,7 @@ curl -s http://127.0.0.1:8088/health
 curl -s http://127.0.0.1:8088/v1/models | jq '.data[].id'
 
 curl -s http://127.0.0.1:8088/v1/chat/completions \
-  -H 'authorization: Bearer local-open-agent-api' \
+  -H "authorization: Bearer $GATEWAY_BEARER_SECRET" \
   -H 'content-type: application/json' \
   -d '{
     "model": "gpt-5.6-terra",
