@@ -93,7 +93,7 @@ Non-streaming check:
 
 ```bash
 curl -s http://127.0.0.1:8088/v1/chat/completions \
-  -H 'authorization: Bearer local-codex-chat-api' \
+  -H "authorization: Bearer $GATEWAY_BEARER_SECRET" \
   -H 'content-type: application/json' \
   -d '{
     "model":"gpt-5.5",
@@ -110,7 +110,7 @@ Streaming check:
 
 ```bash
 curl -N http://127.0.0.1:8088/v1/chat/completions \
-  -H 'authorization: Bearer local-codex-chat-api' \
+  -H "authorization: Bearer $GATEWAY_BEARER_SECRET" \
   -H 'content-type: application/json' \
   -d '{
     "model":"gpt-5.5",

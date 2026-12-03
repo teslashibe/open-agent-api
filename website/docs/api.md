@@ -64,7 +64,7 @@ A non-streaming endpoint for callers that want machine-consumable JSON instead o
 
 ```bash
 curl -s http://127.0.0.1:8088/v1/structured/inference \
-  -H 'authorization: Bearer local-open-agent-api' \
+  -H "authorization: Bearer $GATEWAY_BEARER_SECRET" \
   -H 'content-type: application/json' \
   -d '{
     "request_id": "req-1",
@@ -189,7 +189,7 @@ The allowlist is Codex-only by default: `gpt-6.1-sol`, `gpt-6-sol`, `gpt-6-luna`
 Ask for it with `Accept-Encoding` and you’ll often get **gzip**, **brotli**, or **deflate** back (Fiber’s compress middleware), with `Content-Encoding` set to match.
 
 ```bash
-curl -s -H 'Accept-Encoding: gzip' -H 'authorization: Bearer local-open-agent-api' \
+curl -s -H 'Accept-Encoding: gzip' -H "authorization: Bearer $GATEWAY_BEARER_SECRET" \
   --compressed http://127.0.0.1:8088/v1/models | jq '.data | length'
 ```
 
